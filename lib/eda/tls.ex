@@ -2,9 +2,11 @@ defmodule EDA.TLS do
   @moduledoc false
   # The TLS options of EDA's WebSocket connections, to the gateway and to voice servers.
   #
-  # WebSockex does not verify the server's certificate unless told how: its default is
-  # `verify: :verify_none`. The gateway connection carries the bot token in IDENTIFY, and the
-  # voice connection the session's token and keys, so both must know who they are talking to.
+  # WebSockex before 0.5.2 does not verify the server's certificate unless told how: its
+  # default is `verify: :verify_none`, and EDA accepts those versions. The gateway connection
+  # carries the bot token in IDENTIFY, and the voice connection the session's token and keys,
+  # so both must know who they are talking to, whichever WebSockex is installed. Options given
+  # explicitly are used as they are by every version, 0.5.2 included.
   #
   # The trust store is the one REST already uses — the CA bundle hackney ships with — so the
   # gateway connects wherever a REST call does, a container without system certificates

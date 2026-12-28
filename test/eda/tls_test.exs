@@ -9,13 +9,14 @@ defmodule EDA.TLSTest do
     assert is_function(ssl[:customize_hostname_check][:match_fun], 2)
   end
 
-  test "the options reach WebSockex, which would otherwise not verify at all" do
+  # WebSockex verified nothing by default before 0.5.2, and EDA accepts those versions: what
+  # is checked is that EDA's own options are the ones the connection is opened with.
+  test "the options reach WebSockex, whatever its own default is" do
     conn = WebSockex.Conn.new("wss://gateway.discord.gg/", EDA.TLS.websocket_options())
 
     assert conn.conn_mod == :ssl
+    assert conn.ssl_options == EDA.TLS.ssl_options()
     assert conn.ssl_options[:verify] == :verify_peer
-    # The default this guards against.
-    assert WebSockex.Conn.new("wss://gateway.discord.gg/").insecure == true
   end
 
   test "a wildcard certificate matches one label, as for HTTPS" do

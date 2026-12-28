@@ -64,10 +64,12 @@ depends on with it. Four things may show:
   on beta.3's lockfile reported seven advisories in what a bot runs, two of them critical:
   five in hackney below 4.9 (EEF-CVE-2026-115693, -115700, -112880, -113440, -97200), one in
   ssl_verify_fun below 1.1.8 (EEF-CVE-2026-117666, a wildcard certificate matching across a
-  label boundary) and one in idna below 8 (EEF-CVE-2026-117678). EDA now requires
-  `httpoison ~> 3.0`, `hackney ~> 4.12` and `ssl_verify_fun ~> 1.1.8`, so updating EDA
-  updates them. httpoison 2 is no longer accepted: it can only use the 1.x line of hackney,
-  which is no longer released and has nine advisories without a fix.
+  label boundary) and one in idna below 8 (EEF-CVE-2026-117678). Three more were published
+  against hackney below 4.14 in December (EEF-CVE-2026-150083, -147783 and -141131: a
+  response able to exhaust memory or CPU). EDA now requires `httpoison ~> 3.0`,
+  `hackney ~> 4.14` and `ssl_verify_fun ~> 1.1.8`, so updating EDA updates them. httpoison 2
+  is no longer accepted: it can only use the 1.x line of hackney, which is no longer released
+  and has nine advisories without a fix.
 - **Voice encryption checks what it is given, and no longer reuses a nonce.** DAVE runs on
   davey 0.2.0, which closes defects no advisory lists:
   - a key installed again for the epoch in effect restarted its nonce sequence, so two frames

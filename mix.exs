@@ -55,9 +55,10 @@ defmodule EDA.MixProject do
       # Not called by EDA: these two only set a floor under what httpoison brings, so that
       # installing EDA cannot leave a version with a known advisory in place. hackney 4.11 is
       # the first to carry both the fixes of 4.9 (EEF-CVE-2026-115693, -115700, -112880,
-      # -113440, -97200) and idna 8 (EEF-CVE-2026-117678), and 4.12 is the line maintained
-      # today; ssl_verify_fun 1.1.8 fixes the wildcard match of EEF-CVE-2026-117666.
-      {:hackney, "~> 4.12"},
+      # -113440, -97200) and idna 8 (EEF-CVE-2026-117678), and 4.14 fixes three ways for a
+      # response to exhaust memory or CPU (EEF-CVE-2026-150083, -147783, -141131);
+      # ssl_verify_fun 1.1.8 fixes the wildcard match of EEF-CVE-2026-117666.
+      {:hackney, "~> 4.14"},
       {:ssl_verify_fun, "~> 1.1.8"},
 
       # JSON encoding/decoding
