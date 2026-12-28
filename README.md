@@ -124,6 +124,13 @@ EDA.API.Reaction.create(channel_id, message_id, "🔥")
 EDA.API.Thread.start(channel_id, name: "Discussion", type: 11, auto_archive_duration: 1440)
 ```
 
+A call waits at most 15 seconds for Discord to send data, then returns
+`{:error, %HTTPoison.Error{reason: :timeout}}`:
+
+```elixir
+config :eda, rest_timeout: 30_000   # milliseconds, or :infinity
+```
+
 ## DX Helpers
 
 ```elixir

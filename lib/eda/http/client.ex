@@ -10,6 +10,9 @@ defmodule EDA.HTTP.Client do
   # Derived at compile time so it cannot drift from the released version again.
   @user_agent "DiscordBot (EDA, #{Mix.Project.config()[:version]})"
 
+  # How long a request waits for Discord to send its answer, or the next part of it.
+  @default_rest_timeout 15_000
+
   # ── Public HTTP verbs (used by EDA.API.* modules) ──
 
   def get(path, opts \\ []), do: request(:get, path, nil, opts)
@@ -50,9 +53,9 @@ defmodule EDA.HTTP.Client do
       fn ->
         result =
           case method do
-            :post -> HTTPoison.post(url, binary_body, headers)
-            :patch -> HTTPoison.patch(url, binary_body, headers)
-            :put -> HTTPoison.put(url, binary_body, headers)
+            :post -> HTTPoison.post(url, binary_body, headers, http_options())
+            :patch -> HTTPoison.patch(url, binary_body, headers, http_options())
+            :put -> HTTPoison.put(url, binary_body, headers, http_options())
           end
 
         handle_response(result, bucket)
@@ -65,7 +68,7 @@ defmodule EDA.HTTP.Client do
   def interaction_request(path, body) do
     url = base_url() <> path
 
-    case HTTPoison.post(url, Jason.encode!(body), json_headers()) do
+    case HTTPoison.post(url, Jason.encode!(body), json_headers(), http_options()) do
       {:ok, %{status_code: code}} when code in 200..299 -> :ok
       {:ok, response} -> {:error, parse_error(response)}
       {:error, error} -> {:error, error}
@@ -81,7 +84,7 @@ defmodule EDA.HTTP.Client do
       {"User-Agent", @user_agent}
     ]
 
-    case HTTPoison.post(url, IO.iodata_to_binary(encoded), headers) do
+    case HTTPoison.post(url, IO.iodata_to_binary(encoded), headers, http_options()) do
       {:ok, %{status_code: code}} when code in 200..299 -> :ok
       {:ok, response} -> {:error, parse_error(response)}
       {:error, error} -> {:error, error}
@@ -210,6 +213,7 @@ defmodule EDA.HTTP.Client do
     {reason, opts} = Keyword.pop(opts, :reason)
     url = base_url() <> path
     bucket = EDA.HTTP.Bucket.key(method, path)
+    options = http_options()
 
     EDA.HTTP.RateLimiter.queue(
       method,
@@ -217,11 +221,20 @@ defmodule EDA.HTTP.Client do
       fn ->
         result =
           case method do
-            :get -> HTTPoison.get(url, auth_headers(reason))
-            :post -> HTTPoison.post(url, Jason.encode!(body), auth_json_headers(reason))
-            :put -> HTTPoison.put(url, Jason.encode!(body), auth_json_headers(reason))
-            :patch -> HTTPoison.patch(url, Jason.encode!(body), auth_json_headers(reason))
-            :delete -> HTTPoison.delete(url, auth_headers(reason))
+            :get ->
+              HTTPoison.get(url, auth_headers(reason), options)
+
+            :post ->
+              HTTPoison.post(url, Jason.encode!(body), auth_json_headers(reason), options)
+
+            :put ->
+              HTTPoison.put(url, Jason.encode!(body), auth_json_headers(reason), options)
+
+            :patch ->
+              HTTPoison.patch(url, Jason.encode!(body), auth_json_headers(reason), options)
+
+            :delete ->
+              HTTPoison.delete(url, auth_headers(reason), options)
           end
 
         handle_response(result, bucket)
@@ -294,6 +307,17 @@ defmodule EDA.HTTP.Client do
 
   defp base_url do
     Application.get_env(:eda, :base_url, @default_base_url)
+  end
+
+  # The receive timeout is always given. Left out, a request on a pooled connection, which is
+  # every request in production, waits for its answer without any limit: the 5 seconds the HTTP
+  # client documents apply only to a connection outside the pool. A request Discord never
+  # answered then held its caller for ever. `config :eda, rest_timeout:` sets it, in
+  # milliseconds or `:infinity`; it bounds each wait for data, not the whole request, so a long
+  # answer that keeps arriving is not cut.
+  @doc false
+  def http_options do
+    [recv_timeout: Application.get_env(:eda, :rest_timeout, @default_rest_timeout)]
   end
 
   defp auth_headers(reason) do

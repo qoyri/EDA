@@ -33,7 +33,7 @@ error. Then read "Upgrading from 0.4 or an earlier beta" under 0.5.0-beta.3, whi
 those.
 
 **From a beta:** `mix deps.update eda` is enough, and brings the patched versions of what EDA
-depends on with it. Four things may show:
+depends on with it. Five things may show:
 
 - **httpoison 2 is no longer accepted**, because the hackney it uses is no longer maintained
   (see Security). A project that names `{:httpoison, "~> 2.0"}` itself, or has a dependency
@@ -48,6 +48,9 @@ depends on with it. Four things may show:
   exhaustively needs the additions.
 - **`config :eda, capabilities: [:channel_obfuscation]` no longer changes anything**: Discord
   applies channel obfuscation to every bot since 2026-11-16. The line can go.
+- **A REST call returns `{:error, %HTTPoison.Error{reason: :timeout}}` after 15 seconds
+  without data**, where it used to wait without limit (see Fixed). A timeout a bot put around
+  its own calls to guard against that can go, or `config :eda, rest_timeout:` can match it.
 
 ### Security
 
@@ -201,6 +204,13 @@ to about 13 µs instead of 19, a presence to 6.9 instead of 12, a role update to
 
 ### Fixed
 
+- **A REST call Discord never answers no longer waits for ever.** No timeout was given to the
+  HTTP client, and on a pooled connection, which is every request of a running bot, it then
+  waits for the answer without any limit: the process that made the call stayed blocked, a
+  command handler or a moderation action with it. Every request now waits at most 15 seconds
+  for data and returns `{:error, %HTTPoison.Error{reason: :timeout}}`; a long answer that
+  keeps arriving is not cut. `config :eda, rest_timeout: 30_000` changes it, in milliseconds,
+  and `:infinity` is the earlier behaviour. Interaction responses are covered too.
 - **Audio a bot is playing no longer stops when its DAVE session starts over.** A session
   re-initialises when it loses a commit race or falls out of step with the call, which is
   routine in a busy channel. Doing so dropped its keys, the next frame could not be encrypted,
