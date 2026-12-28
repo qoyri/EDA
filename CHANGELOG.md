@@ -71,7 +71,7 @@ depends on with it. Four things may show:
   is no longer accepted: it can only use the 1.x line of hackney, which is no longer released
   and has nine advisories without a fix.
 - **Voice encryption checks what it is given, and no longer reuses a nonce.** DAVE runs on
-  davey 0.2.0, which closes defects no advisory lists:
+  davey 0.2.1, which closes defects no advisory lists:
   - a key installed again for the epoch in effect restarted its nonce sequence, so two frames
     went out under the same key and nonce;
   - a welcome was accepted whatever group it was for and whoever was in it. It is now refused
@@ -80,18 +80,22 @@ depends on with it. Four things may show:
   - a commit claiming to be the session's own was merged even when it was not the one the
     session had prepared; it is refused, and every commit is checked for its epoch, its sender
     and its kind before it is applied;
-  - a frame announcing a size larger than itself is rejected.
+  - a frame announcing a size larger than itself is rejected;
+  - keys and group secrets are erased from memory once replaced or dropped, and no longer
+    written to trace logs.
 - **After a call went back to encryption, unencrypted audio was accepted for the rest of it.**
   When a call that had been downgraded to no encryption was upgraded again, EDA left its
   decryptors accepting unencrypted frames with no end. They now accept them for ten seconds,
   the time the other members take to switch, then refuse them.
 - **The DAVE library is built on patched crates**: zstd 0.13.6 (RUSTSEC-2026-0391, data from
   an abandoned stream leaking into the next on a reused context, and the advisories in
-  zstd-safe and zstd-sys), OpenMLS 0.8.3, rand 0.8.8 and 0.9.5, crossbeam-epoch 0.9.21. Two
-  advisories remain in crates EDA cannot move on its own: libcrux-sha3 0.0.8 and
-  libcrux-secrets 0.0.5, pinned by the HPKE library OpenMLS 0.8 uses, in code the DAVE
-  ciphersuite (P-256, AES-128-GCM, SHA-256) does not run; and the timing advisory of
-  crypto-bigint 0.5, pinned by the P-256 implementation.
+  zstd-safe and zstd-sys), OpenMLS 0.8.3, rand 0.8.8 and 0.9.5, crossbeam-epoch 0.9.21,
+  serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). Three advisories remain in crates EDA
+  cannot move on its own: libcrux-sha3 0.0.8 and libcrux-secrets 0.0.5, pinned by the HPKE
+  library OpenMLS 0.8 uses, in code the DAVE ciphersuite (P-256, AES-128-GCM, SHA-256) does
+  not run; the timing advisory of crypto-bigint 0.5, pinned by the P-256 implementation; and
+  RUSTSEC-2026-0620 in curve25519-dalek 4, which only a build on a nightly compiler has: the
+  published binaries are built on stable.
 
 ### Added
 
