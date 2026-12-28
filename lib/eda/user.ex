@@ -181,9 +181,10 @@ defmodule EDA.User do
 
   ## Options
 
-  - `:format` — `:png`, `:jpg`, `:webp` or `:gif`. Defaults to `:gif` when the image is animated
-    and `:png` otherwise; `:webp` of an animated image stays animated (Discord recommends it for
-    animated images). `:gif` of a still image raises, since Discord answers 415
+  - `:format` — `:png`, `:jpg`, `:webp`, `:avif` or `:gif`. Defaults to `:gif` when the image
+    is animated and `:png` otherwise; `:webp` or `:avif` of an animated image stays animated
+    (Discord recommends them for animated images). `:gif` of a still image raises, since
+    Discord answers 415
   - `:size` — a power of two from 16 to 4096
   - `:animated` — `false` for the still of an animated image
 

@@ -125,6 +125,24 @@ defmodule EDA.Message.NestedTest do
              msg.mention_channels
   end
 
+  test "the user who added a bot, on its join message" do
+    msg =
+      Message.from_raw(%{
+        "type" => 7,
+        "author" => %{"id" => "10", "username" => "helper", "bot" => true},
+        "actor" => %{"id" => "20", "username" => "ann"}
+      })
+
+    assert %Message{
+             type: :user_join,
+             author: %EDA.User{id: "10", bot: true},
+             actor: %EDA.User{id: "20", username: "ann"}
+           } = msg
+
+    assert msg[:actor].username == "ann"
+    assert Message.from_raw(%{"type" => 7, "author" => %{"id" => "10"}}).actor == nil
+  end
+
   test "a guild message's mentioned users carry their partial member, with the guild" do
     msg =
       Message.from_raw(%{

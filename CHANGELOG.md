@@ -14,7 +14,7 @@ leaves, an event whose payload is an entity delivers that entity, the caches hol
 every endpoint has a typed call: that is beta.3, whose notes below are the reference for the
 whole model. Since then EDA got faster on every event, learned to point at the code its structs
 break silently, closed a hole in how it connects to Discord, and caught up with what Discord
-changed through November 2026.
+changed through December 2026.
 
 ### Installation
 
@@ -45,7 +45,9 @@ depends on with it. Five things may show:
   own certificate authority is refused, where it used to be let through unnoticed.
 - **`EDA.Attachment.all_flags/0` and `flag_list/1` name three more flags**, and
   `EDA.Embed.Media` has a `description` field: code that matches those lists or that struct
-  exhaustively needs the additions.
+  exhaustively needs the additions. Likewise, a received component of type 24, 25, 26 or 28
+  is now a struct where it was a raw map, `EDA.Component.Thumbnail` has a `size` field and
+  `EDA.Message` an `actor` field.
 - **`config :eda, capabilities: [:channel_obfuscation]` no longer changes anything**: Discord
   applies channel obfuscation to every bot since 2026-11-16. The line can go.
 - **A REST call returns `{:error, %HTTPoison.Error{reason: :timeout}}` after 15 seconds
@@ -125,6 +127,31 @@ depends on with it. Five things may show:
   components gives one of type `:components`, whose `components` hold the container it is made
   of, as the structs of a message's components. `EDA.Embed.Media` gained `description`, the
   alt text Discord sends for an image, a video or an audio.
+- **Overflow menus, collapsibles and colour pickers**, the components Discord added on
+  2026-12-17:
+  - `EDA.Component.overflow_menu/1` (type 25), a button that opens a menu of up to eight
+    actions built with `menu_item/2` and `link_menu_item/3` (type 26), grouped under headers
+    with `menu_group/2`. It goes in an action row beside buttons, or is the accessory of a
+    section. Choosing an item sends an interaction with the item's `custom_id` and
+    `component_type: :menu_action_item`.
+  - `EDA.Component.collapsible/1` (type 24), one to ten items a user opens and closes, each
+    built with `collapsible_item/3`. It sits at the top level or in a container.
+  - `EDA.Modal.color_picker/2` (type 28), in a `label/3`; `EDA.Modal.get_values/1` gives the
+    colour as an RGB integer, or `nil` when the picker is optional and was left alone.
+
+  Received, they are `EDA.Component.OverflowMenu`, `MenuActionItem`, `Collapsible` and
+  `ColorPicker`, in a message, a modal submission or an embed made of components alike;
+  before this they stayed raw maps. `EDA.Component.disable_all/1` disables menu items and
+  reaches what a collapsible holds. The builders check Discord's limits where the component
+  is written.
+- **A thumbnail's size.** `EDA.Component.thumbnail/2` takes `size:` — `:large_responsive`
+  (Discord's default), `:large`, `:medium_responsive`, `:medium` or `:small` — and a received
+  thumbnail has it in `size`.
+- **Who added a bot.** `EDA.Message` has `actor`, the user who caused a message when that is
+  not its author: on the `:user_join` message of a bot, the user who added it.
+- **AVIF images.** `format: :avif` on `EDA.User.avatar_url/2`, `EDA.Guild.icon_url/2`,
+  `EDA.Emoji.image_url/2` and the other image helpers; like WebP, the AVIF of an animated
+  image stays animated. Checked against Discord's CDN for still images.
 - **`EDA.Voice.media_sink_wants/2`**, voice opcode 15: tells the voice server whose audio to
   send. By default it sends every user's voice, listened to or not;
   `EDA.Voice.media_sink_wants(guild_id, %{any: 0})` stops that for a bot that only plays, and

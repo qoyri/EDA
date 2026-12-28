@@ -18,6 +18,7 @@ defmodule EDA.Modal do
     * `radio_group/3` — exactly one choice among 2–10
     * `checkbox_group/3` — any number of choices among 1–10
     * `checkbox/2` — a single yes/no
+    * `color_picker/2` — a colour
 
   `EDA.Component.text_display/1` can also sit at the top level, for instructions between fields.
 
@@ -49,7 +50,8 @@ defmodule EDA.Modal do
 
   `get_values/1` returns every submitted value by custom_id, in the shape of its component: a
   string for a text field, a list of strings for a select, a checkbox group or a file upload,
-  a string or `nil` for a radio group, a boolean for a checkbox. `get_attachments/2` returns the
+  a string or `nil` for a radio group, a boolean for a checkbox, an RGB integer or `nil` for
+  a colour picker. `get_attachments/2` returns the
   files a file upload received.
 
       def handle_event({:INTERACTION_CREATE, interaction}) do
@@ -67,8 +69,14 @@ defmodule EDA.Modal do
   alias EDA.Component
 
   @select_kinds [:string_select, :user_select, :role_select, :mentionable_select, :channel_select]
-  @label_children [:text_input, :file_upload, :radio_group, :checkbox_group, :checkbox] ++
-                    @select_kinds
+  @label_children [
+                    :text_input,
+                    :file_upload,
+                    :radio_group,
+                    :checkbox_group,
+                    :checkbox,
+                    :color_picker
+                  ] ++ @select_kinds
 
   # ── Label ─────────────────────────────────────────────────────────
 
@@ -305,6 +313,45 @@ defmodule EDA.Modal do
     )
   end
 
+  @doc """
+  Creates a colour picker for use inside `label/3` (type 28).
+
+  The submitted value is the colour as an RGB integer, `0xRRGGBB`, or `nil` when the picker is
+  not required and no colour was chosen. Transparency is not supported.
+
+  ## Options
+
+    * `:default` — the colour it opens on, from `0x000000` to `0xFFFFFF`
+    * `:required` — whether a colour is needed to submit (Discord defaults to `true`)
+    * `:id` — optional numeric identifier for the component
+
+  ## Example
+
+      label("Role colour", color_picker("colour", default: 0x5865F2))
+  """
+  @spec color_picker(String.t(), keyword()) :: Component.ColorPicker.t()
+  def color_picker(custom_id, opts \\ []) when is_binary(custom_id) do
+    validate_custom_id!(custom_id)
+
+    default =
+      case opts[:default] do
+        nil ->
+          nil
+
+        colour when is_integer(colour) and colour >= 0 and colour <= 0xFFFFFF ->
+          colour
+
+        other ->
+          raise ArgumentError,
+                "a colour is an integer from 0x000000 to 0xFFFFFF, got: #{inspect(other)}"
+      end
+
+    %Component.ColorPicker{custom_id: custom_id}
+    |> put_if(:default, default)
+    |> put_required(opts)
+    |> put_if(:id, opts[:id])
+  end
+
   # ── Modal Builder ─────────────────────────────────────────────────
 
   @doc """
@@ -372,6 +419,7 @@ defmodule EDA.Modal do
     * file upload — the attachment ids, a list of strings; `get_attachments/2` returns the files
     * radio group — the chosen value, or `nil`
     * checkbox — `true` or `false`
+    * colour picker — the colour, an RGB integer, or `nil`
 
   ## Example
 

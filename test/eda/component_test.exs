@@ -153,7 +153,7 @@ defmodule EDA.ComponentTest do
     end
 
     test "raises on invalid accessory" do
-      assert_raise ArgumentError, ~r/must be a thumbnail or button/, fn ->
+      assert_raise ArgumentError, ~r/must be a thumbnail, a button or an overflow menu/, fn ->
         section(text_display("Hi"), accessory: separator())
       end
     end

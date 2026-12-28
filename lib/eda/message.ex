@@ -12,6 +12,9 @@ defmodule EDA.Message do
   `call`, `activity`, `role_subscription_data`, `shared_client_theme` and `mention_channels`
   their `EDA.Message.*` structs, `application` an `EDA.App` and `resolved` an `EDA.Resolved`.
 
+  `actor` is the user who caused the message when that is not its `author`: on the
+  `:user_join` message of a bot, the user who added it.
+
   A forwarded message has `message_reference.type == :forward` and the message it forwards in
   `message_snapshots`, as a partial `EDA.Message`: Discord wraps each in a `message` key, which
   EDA leaves out.
@@ -104,7 +107,8 @@ defmodule EDA.Message do
     :role_subscription_data,
     :resolved,
     :shared_client_theme,
-    :channel_type
+    :channel_type,
+    :actor
   ]
 
   @type t :: %__MODULE__{
@@ -145,7 +149,8 @@ defmodule EDA.Message do
           role_subscription_data: EDA.Message.RoleSubscriptionData.t() | nil,
           resolved: EDA.Resolved.t() | nil,
           shared_client_theme: EDA.Message.SharedClientTheme.t() | nil,
-          channel_type: EDA.Channel.channel_type() | nil
+          channel_type: EDA.Channel.channel_type() | nil,
+          actor: EDA.User.t() | nil
         }
 
   @spec from_raw(map()) :: t()
@@ -198,7 +203,8 @@ defmodule EDA.Message do
       resolved: EDA.Resolved.from_raw(:maps.get("resolved", raw, nil)),
       shared_client_theme:
         EDA.Message.SharedClientTheme.from_raw(:maps.get("shared_client_theme", raw, nil)),
-      channel_type: EDA.Channel.type_name(:maps.get("channel_type", raw, nil))
+      channel_type: EDA.Channel.type_name(:maps.get("channel_type", raw, nil)),
+      actor: parse_user(:maps.get("actor", raw, nil))
     }
   end
 

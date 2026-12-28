@@ -26,6 +26,25 @@ defmodule EDA.CDNTest do
     assert EDA.User.avatar_url(%{"id" => "1", "avatar" => "a_abc"}) =~ ".gif"
   end
 
+  test "AVIF is a format like WebP, and stays animated the same way" do
+    still = %EDA.User{id: "1", avatar: "abc"}
+    animated = %EDA.User{id: "1", avatar: "a_abc"}
+
+    assert EDA.User.avatar_url(still, format: :avif) ==
+             "https://cdn.discordapp.com/avatars/1/abc.avif"
+
+    assert EDA.User.avatar_url(animated, format: :avif, size: 64) ==
+             "https://cdn.discordapp.com/avatars/1/a_abc.avif?size=64&animated=true"
+
+    assert EDA.User.avatar_url(animated, format: :avif, animated: false) ==
+             "https://cdn.discordapp.com/avatars/1/a_abc.avif"
+
+    assert EDA.Emoji.image_url(%EDA.Emoji{id: "9", animated: true}, format: :avif) ==
+             "https://cdn.discordapp.com/emojis/9.avif?animated=true"
+
+    assert EDA.Guild.icon_url(%EDA.Guild{id: "1", icon: "abc"}, format: :avif) =~ "/abc.avif"
+  end
+
   test "a still image has no GIF, and Discord would answer 415" do
     assert_raise ArgumentError, ~r/not animated/, fn ->
       EDA.User.avatar_url(%EDA.User{id: "1", avatar: "abc"}, format: :gif)
@@ -51,7 +70,7 @@ defmodule EDA.CDNTest do
   end
 
   test "an unknown format is refused" do
-    assert_raise ArgumentError, ~r/:png, :jpg, :webp or :gif/, fn ->
+    assert_raise ArgumentError, ~r/:png, :jpg, :webp, :avif or :gif/, fn ->
       EDA.User.avatar_url(%EDA.User{id: "1", avatar: "abc"}, format: :bmp)
     end
   end

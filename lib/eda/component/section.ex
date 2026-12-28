@@ -1,6 +1,7 @@
 defmodule EDA.Component.Section do
   @moduledoc """
-  Up to three text displays with an `accessory` beside them: a thumbnail or a button.
+  Up to three text displays with an `accessory` beside them: a thumbnail, a button or an
+  overflow menu.
   """
 
   use EDA.Event.Access
