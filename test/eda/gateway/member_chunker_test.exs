@@ -466,13 +466,15 @@ defmodule EDA.Gateway.MemberChunkerTest do
     end
 
     test "duplicate fire-and-forget requests are coalesced" do
+      # A cooldown long enough that the queue cannot drain before it is read: with the 120 ms of
+      # this block and two sleeps, a scheduler stalled for 80 ms emptied it and failed the test.
+      # The casts need no sleep: they are handled in order, before the state is read.
+      Application.put_env(:eda, :member_chunk_cooldown_ms, 1_000)
+
       guild = "throttle_g6"
       MemberChunker.request(guild)
-      Process.sleep(20)
-
       MemberChunker.request(guild)
       MemberChunker.request(guild)
-      Process.sleep(20)
 
       assert length(Map.get(chunker_state().pending, guild, [])) == 1
     end

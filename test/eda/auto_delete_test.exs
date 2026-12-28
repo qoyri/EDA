@@ -19,7 +19,7 @@ defmodule EDA.AutoDeleteTest do
     # "Bypass got an HTTP request but wasn't expecting one".
     test "zero delay actually issues the delete, and it is consumed here" do
       bypass = Bypass.open()
-      Application.put_env(:eda, :base_url, "http://localhost:#{bypass.port}")
+      Application.put_env(:eda, :base_url, "http://127.0.0.1:#{bypass.port}")
       Application.put_env(:eda, :token, "test-token")
       on_exit(fn -> Application.delete_env(:eda, :base_url) end)
 

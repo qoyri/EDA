@@ -5,7 +5,7 @@ defmodule EDA.API.MonetizationTest do
 
   setup do
     bypass = Bypass.open()
-    Application.put_env(:eda, :base_url, "http://localhost:#{bypass.port}")
+    Application.put_env(:eda, :base_url, "http://127.0.0.1:#{bypass.port}")
     Application.put_env(:eda, :token, "test-token")
 
     # Seed a bot user so app_id() works, the way the gateway does, and put back what was there.

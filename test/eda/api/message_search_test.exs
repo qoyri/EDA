@@ -20,7 +20,7 @@ defmodule EDA.API.MessageSearchTest do
 
   setup do
     bypass = Bypass.open()
-    Application.put_env(:eda, :base_url, "http://localhost:#{bypass.port}")
+    Application.put_env(:eda, :base_url, "http://127.0.0.1:#{bypass.port}")
     Application.put_env(:eda, :token, "test-token")
 
     on_exit(fn -> Application.delete_env(:eda, :base_url) end)
@@ -71,7 +71,7 @@ defmodule EDA.API.MessageSearchTest do
     test "atoms are written as Discord's strings" do
       # :has and :sort_by are far nicer as atoms than as string literals.
       bypass = Bypass.open()
-      Application.put_env(:eda, :base_url, "http://localhost:#{bypass.port}")
+      Application.put_env(:eda, :base_url, "http://127.0.0.1:#{bypass.port}")
       expect_search(bypass, self(), results_body([]))
 
       assert {:ok, _} = Message.search("111", has: [:image, :link], sort_by: :relevance)

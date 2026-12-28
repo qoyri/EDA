@@ -15,7 +15,7 @@ defmodule EDA.Command.RegisteredTest do
 
   setup do
     bypass = Bypass.open()
-    Application.put_env(:eda, :base_url, "http://localhost:#{bypass.port}")
+    Application.put_env(:eda, :base_url, "http://127.0.0.1:#{bypass.port}")
     Application.put_env(:eda, :token, "test-token")
 
     previous = :persistent_term.get(:eda_current_user_raw, nil)
