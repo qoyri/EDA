@@ -11,4 +11,14 @@
 # So pooling is switched off here and nowhere else. hackney reads this on every request.
 Application.put_env(:hackney, :use_default_pool, false)
 
+# A test's base URL names 127.0.0.1, never localhost.
+#
+# Bypass listens on 127.0.0.1 alone, and `localhost` is `::1` first. The client tries that
+# address before the IPv4 one, and normally finds nothing there. But the port is one the OS
+# picked, and any other program on the machine may be listening on `[::1]` under the same
+# number: the request then goes to it, and comes back as `:closed` or
+# `{:bad_response, :not_http}`, or Bypass reports that no request arrived. With five such
+# listeners on a development machine that is one request in about five thousand, so an
+# innocent REST test failed one run in eight. It does not depend on the HTTP client's version.
+
 ExUnit.start()

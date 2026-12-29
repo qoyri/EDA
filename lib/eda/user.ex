@@ -181,9 +181,10 @@ defmodule EDA.User do
 
   ## Options
 
-  - `:format` — `:png`, `:jpg`, `:webp` or `:gif`. Defaults to `:gif` when the image is animated
-    and `:png` otherwise; `:webp` of an animated image stays animated (Discord recommends it for
-    animated images). `:gif` of a still image raises, since Discord answers 415
+  - `:format` — `:png`, `:jpg`, `:webp`, `:avif` or `:gif`. Defaults to `:gif` when the image
+    is animated and `:png` otherwise; `:webp` or `:avif` of an animated image stays animated
+    (Discord recommends them for animated images). `:gif` of a still image raises, since
+    Discord answers 415
   - `:size` — a power of two from 16 to 4096
   - `:animated` — `false` for the still of an animated image
 
@@ -266,9 +267,8 @@ defmodule EDA.User do
   @doc """
   URL of the user's server tag badge, or `nil`.
 
-  discord.js exposes the same helper on the user (`guildTagBadgeURL()`) rather than
-  only on the nested object, because that is where callers have it to hand. Accepts a
-  struct or a raw user map, like `avatar_url/1`.
+  The helper sits on the user rather than only on the nested object, because that is
+  where callers have it to hand. Accepts a struct or a raw user map, like `avatar_url/1`.
 
   ## Options
 

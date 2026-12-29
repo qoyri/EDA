@@ -7,6 +7,16 @@ defmodule EDA.HTTP.RateLimiter do
   Callers block on `GenServer.call` until the coordinator replies `:ok`,
   then execute the HTTP request in their own process (parallel).
 
+  ## Buckets
+
+  Discord names the limit of a route with a hash, in `x-ratelimit-bucket`, and counts it apart
+  for each channel, guild or webhook the route is called on. A count is therefore kept per
+  hash *and* major parameter: a channel that spends its limit holds back that channel alone.
+  Until a route's hash is known, the route itself stands for it.
+
+  A request that has to wait is queued by priority. One waiting on its own limit does not hold
+  back those behind it: each is let through as soon as its own bucket allows.
+
   ## Priority levels
 
   - `:urgent` (0) — bans, kicks, bulk-ban
@@ -19,12 +29,15 @@ defmodule EDA.HTTP.RateLimiter do
   @global_limit 50
   @global_window_ms 1000
   @max_retries 5
+  @sweep_interval_ms 60_000
 
   defstruct buckets: %{},
             route_to_discord: %{},
             global_remaining: @global_limit,
             global_blocked_until: nil,
-            queue: []
+            queue: [],
+            wake: nil,
+            sweep_timer: nil
 
   # Client API
 
@@ -108,14 +121,12 @@ defmodule EDA.HTTP.RateLimiter do
   @impl true
   def init(state) do
     schedule_global_reset()
-    {:ok, state}
+    {:ok, schedule_sweep(state)}
   end
 
   @impl true
   def handle_call({:acquire, bucket, priority}, from, state) do
-    discord_bucket = Map.get(state.route_to_discord, bucket, bucket)
-
-    case can_request?(state, discord_bucket) do
+    case can_request?(state, bucket_key(state, bucket)) do
       :ok ->
         state = decrement_global(state)
 
@@ -128,9 +139,10 @@ defmodule EDA.HTTP.RateLimiter do
         {:reply, :ok, state}
 
       {:wait, delay} ->
-        entry = {priority, System.monotonic_time(:millisecond), from, discord_bucket}
+        # The route is kept, not the key it has now: its hash may be learnt while it waits.
+        entry = {priority, System.monotonic_time(:millisecond), from, bucket}
         new_queue = insert_by_priority(state.queue, entry)
-        schedule_process_queue(delay)
+        state = schedule_process_queue(state, delay)
 
         :telemetry.execute(
           [:eda, :rest, :rate_limiter, :queued],
@@ -166,10 +178,9 @@ defmodule EDA.HTTP.RateLimiter do
 
   def handle_cast({:rate_limited, bucket, retry_after_ms, false}, state) do
     now = System.monotonic_time(:millisecond)
-    discord_bucket = Map.get(state.route_to_discord, bucket, bucket)
 
     bucket_info = %{remaining: 0, reset_at: now + retry_after_ms}
-    new_buckets = Map.put(state.buckets, discord_bucket, bucket_info)
+    new_buckets = Map.put(state.buckets, bucket_key(state, bucket), bucket_info)
 
     {:noreply, %{state | buckets: new_buckets}}
   end
@@ -180,26 +191,52 @@ defmodule EDA.HTTP.RateLimiter do
     {:noreply, %{state | global_remaining: @global_limit}}
   end
 
+  def handle_info(:sweep_buckets, state) do
+    {:noreply, state |> sweep(System.monotonic_time(:millisecond)) |> schedule_sweep()}
+  end
+
   def handle_info(:process_queue, state) do
-    {:noreply, process_queue(state)}
+    {:noreply, state |> cancel_wake() |> process_queue()}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  # A count whose window is over says nothing any more. Left in place, there would be one for
+  # every channel a bot ever wrote to.
+  @doc false
+  def sweep(%__MODULE__{} = state, now) do
+    live = Map.filter(state.buckets, fn {_key, %{reset_at: reset_at}} -> reset_at > now end)
+    %{state | buckets: live}
+  end
 
   # Private server helpers
 
   defp apply_rate_limit_headers(state, bucket, remaining, reset_after, discord_hash) do
     now = System.monotonic_time(:millisecond)
     reset_at = now + trunc(reset_after * 1000)
-    discord_key = discord_hash || bucket
     bucket_info = %{remaining: remaining, reset_at: reset_at}
 
-    state = put_in(state, [Access.key(:buckets), discord_key], bucket_info)
+    # The hash is learnt first, so that the count lands under the key later requests look up.
+    state =
+      if discord_hash do
+        {route, _major} = EDA.HTTP.Bucket.split(bucket)
+        put_in(state, [Access.key(:route_to_discord), route], discord_hash)
+      else
+        state
+      end
 
-    if discord_hash do
-      put_in(state, [Access.key(:route_to_discord), bucket], discord_hash)
-    else
-      state
+    put_in(state, [Access.key(:buckets), bucket_key(state, bucket)], bucket_info)
+  end
+
+  # What a request's count is kept under: the hash Discord gave its route, with the major
+  # parameter the request names, or the bucket itself while the hash is not known. The hash
+  # alone is the same for every channel, so a count kept under it would be shared by all.
+  defp bucket_key(state, bucket) do
+    {route, major} = EDA.HTTP.Bucket.split(bucket)
+
+    case state.route_to_discord do
+      %{^route => hash} -> {hash, major}
+      _ -> bucket
     end
   end
 
@@ -235,17 +272,24 @@ defmodule EDA.HTTP.RateLimiter do
 
   defp process_queue(%{queue: []} = state), do: state
 
-  defp process_queue(%{queue: [{_prio, _ts, from, bucket} | rest]} = state) do
-    case can_request?(state, bucket) do
-      :ok ->
-        state = decrement_global(%{state | queue: rest})
-        GenServer.reply(from, :ok)
-        process_queue(state)
+  # Every entry is looked at, in priority order: one still held by its own bucket stays queued
+  # without holding back those behind it, which wait on other limits or on none.
+  defp process_queue(%{queue: queue} = state) do
+    {state, waiting, delay} =
+      Enum.reduce(queue, {state, [], nil}, fn {_prio, _ts, from, bucket} = entry,
+                                              {state, waiting, delay} ->
+        case can_request?(state, bucket_key(state, bucket)) do
+          :ok ->
+            GenServer.reply(from, :ok)
+            {decrement_global(state), waiting, delay}
 
-      {:wait, delay} ->
-        schedule_process_queue(delay)
-        state
-    end
+          {:wait, entry_delay} ->
+            {state, [entry | waiting], min(entry_delay, delay || entry_delay)}
+        end
+      end)
+
+    state = %{state | queue: Enum.reverse(waiting)}
+    if waiting == [], do: state, else: schedule_process_queue(state, delay)
   end
 
   defp insert_by_priority(queue, {prio, _, _, _} = entry) do
@@ -257,8 +301,33 @@ defmodule EDA.HTTP.RateLimiter do
     Process.send_after(self(), :reset_global, @global_window_ms)
   end
 
-  defp schedule_process_queue(delay) do
-    Process.send_after(self(), :process_queue, max(1, trunc(delay)))
+  defp schedule_sweep(state) do
+    if state.sweep_timer, do: Process.cancel_timer(state.sweep_timer)
+    %{state | sweep_timer: Process.send_after(self(), :sweep_buckets, @sweep_interval_ms)}
+  end
+
+  # One timer for the whole queue, set for the request that can go soonest. One per queued
+  # request, each renewing itself while anything waits, would grow without limit under a
+  # request that waits for minutes.
+  defp schedule_process_queue(state, delay) do
+    delay = max(1, trunc(delay))
+    at = System.monotonic_time(:millisecond) + delay
+
+    case state.wake do
+      {_ref, wake_at} when wake_at <= at ->
+        state
+
+      _ ->
+        state = cancel_wake(state)
+        %{state | wake: {Process.send_after(self(), :process_queue, delay), at}}
+    end
+  end
+
+  defp cancel_wake(%{wake: nil} = state), do: state
+
+  defp cancel_wake(%{wake: {ref, _at}} = state) do
+    Process.cancel_timer(ref)
+    %{state | wake: nil}
   end
 
   defp get_header(headers, key) do

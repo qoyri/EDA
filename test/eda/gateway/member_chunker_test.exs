@@ -93,10 +93,7 @@ defmodule EDA.Gateway.MemberChunkerTest do
         ]
       })
 
-      Process.sleep(50)
-
-      presence = EDA.Cache.Presence.get(guild_id, "chunk_u4")
-      assert presence != nil
+      wait_until(fn -> EDA.Cache.Presence.get(guild_id, "chunk_u4") != nil end)
     end
 
     test "ignores chunks with unknown nonce" do
@@ -423,33 +420,36 @@ defmodule EDA.Gateway.MemberChunkerTest do
     end
 
     test "a second request within the window is queued instead of sent" do
+      # A window the test cannot outlast: with the 120 ms of this block, a machine stalled for
+      # 80 ms had let it pass before the second request was made.
+      Application.put_env(:eda, :member_chunk_cooldown_ms, 5_000)
+
       guild = "throttle_g2"
       MemberChunker.request(guild)
-      Process.sleep(20)
       armed_at = chunker_state().cooldowns[guild]
+      assert armed_at
 
       # A queued fire-and-forget would be coalesced, so use an await-style
       # caller to observe the queue: it is enqueued, not dropped.
       task = Task.async(fn -> MemberChunker.await(guild) end)
-      Process.sleep(20)
+      wait_until(fn -> length(Map.get(chunker_state().pending, guild, [])) == 1 end)
 
-      assert length(Map.get(chunker_state().pending, guild, [])) == 1
       assert chunker_state().cooldowns[guild] == armed_at
 
       Task.shutdown(task, :brutal_kill)
     end
 
     test "the queue drains once the cooldown expires" do
+      # Long enough for the second request to be made within it, short enough to wait for.
+      Application.put_env(:eda, :member_chunk_cooldown_ms, 600)
+
       guild = "throttle_g3"
       MemberChunker.request(guild)
-      Process.sleep(20)
 
       task = Task.async(fn -> MemberChunker.await(guild) end)
-      Process.sleep(20)
-      assert length(Map.get(chunker_state().pending, guild, [])) == 1
+      wait_until(fn -> length(Map.get(chunker_state().pending, guild, [])) == 1 end)
 
-      Process.sleep(150)
-      assert Map.get(chunker_state().pending, guild, []) == []
+      wait_until(fn -> Map.get(chunker_state().pending, guild, []) == [] end)
 
       Task.shutdown(task, :brutal_kill)
     end
@@ -466,13 +466,15 @@ defmodule EDA.Gateway.MemberChunkerTest do
     end
 
     test "duplicate fire-and-forget requests are coalesced" do
+      # A cooldown long enough that the queue cannot drain before it is read: with the 120 ms of
+      # this block and two sleeps, a scheduler stalled for 80 ms emptied it and failed the test.
+      # The casts need no sleep: they are handled in order, before the state is read.
+      Application.put_env(:eda, :member_chunk_cooldown_ms, 1_000)
+
       guild = "throttle_g6"
       MemberChunker.request(guild)
-      Process.sleep(20)
-
       MemberChunker.request(guild)
       MemberChunker.request(guild)
-      Process.sleep(20)
 
       assert length(Map.get(chunker_state().pending, guild, [])) == 1
     end
@@ -514,8 +516,8 @@ defmodule EDA.Gateway.MemberChunkerTest do
     test "arms the cooldown from retry_after, overriding the local one" do
       guild = "rl_g1"
       MemberChunker.request(guild)
-      Process.sleep(20)
       local = chunker_state().cooldowns[guild]
+      assert local
 
       MemberChunker.handle_rate_limited(%{
         "opcode" => 8,
@@ -530,23 +532,26 @@ defmodule EDA.Gateway.MemberChunkerTest do
     test "requeues the rejected request, preserving its caller" do
       guild = "rl_g2"
       MemberChunker.request(guild)
-      Process.sleep(20)
 
       {nonce, request} =
         Enum.find(chunker_state().requests, fn {_n, r} -> r.guild_id == guild end)
 
       assert request.caller == nil
 
+      # A wait the test cannot outlast: with 50 ms, a stalled machine had sent the request
+      # again before the queue was read. The casts are handled in order, before the state.
       MemberChunker.handle_rate_limited(%{
         "opcode" => 8,
-        "retry_after" => 0.05,
+        "retry_after" => 5.0,
         "meta" => %{"guild_id" => guild, "nonce" => nonce}
       })
 
-      Process.sleep(20)
       state = chunker_state()
       refute Map.has_key?(state.requests, nonce)
       assert [%{guild_id: ^guild}] = Map.get(state.pending, guild, [])
+
+      # Nothing is left to be sent once the test is over.
+      :sys.replace_state(MemberChunker, &%{&1 | pending: Map.delete(&1.pending, guild)})
     end
 
     test "an unknown nonce only arms the cooldown" do
@@ -569,6 +574,15 @@ defmodule EDA.Gateway.MemberChunkerTest do
   # ── Helpers ──────────────────────────────────────────────────────────
 
   defp chunker_state, do: :sys.get_state(MemberChunker)
+
+  # Polls for up to two seconds: what is waited for is an effect, not a duration.
+  defp wait_until(check, attempts \\ 400) do
+    cond do
+      check.() -> :ok
+      attempts == 0 -> flunk("condition never met")
+      true -> Process.sleep(5) && wait_until(check, attempts - 1)
+    end
+  end
 
   defp start_tracked_request(guild_id) do
     # Fire-and-forget request to register a nonce, then extract it

@@ -209,6 +209,44 @@ defmodule EDA.ModalComponentsTest do
     end
   end
 
+  describe "color_picker/2" do
+    test "type 28, with the colour it opens on" do
+      assert EDA.Component.to_raw(color_picker("colour")) == %{type: 28, custom_id: "colour"}
+
+      assert EDA.Component.to_raw(color_picker("colour", default: 0x5865F2, required: false)) ==
+               %{type: 28, custom_id: "colour", default: 0x5865F2, required: false}
+    end
+
+    test "black is a colour, and is sent" do
+      assert EDA.Component.to_raw(color_picker("colour", default: 0)).default == 0
+    end
+
+    test "a colour is an RGB integer" do
+      for bad <- [-1, 0x1000000, "#5865F2", 1.5] do
+        assert_raise ArgumentError, ~r/0x000000 to 0xFFFFFF/, fn ->
+          color_picker("colour", default: bad)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/required must be boolean/, fn ->
+        color_picker("colour", required: "yes")
+      end
+    end
+
+    test "goes in a label, and in a modal" do
+      field = label("Role colour", color_picker("colour"))
+
+      assert %EDA.Component.Label{component: %EDA.Component.ColorPicker{custom_id: "colour"}} =
+               field
+
+      assert %{components: [%EDA.Component.Label{}]} = modal("form", "Form", [field])
+
+      assert_raise ArgumentError, ~r/color picker must be wrapped in label/, fn ->
+        modal("form", "Form", [color_picker("colour")])
+      end
+    end
+  end
+
   describe "modal/3 with a list" do
     test "labels and text displays are top-level; bare text inputs keep their action row" do
       m =
@@ -331,6 +369,27 @@ defmodule EDA.ModalComponentsTest do
         ])
 
       assert get_values(interaction) == %{"r" => nil, "g" => []}
+    end
+
+    test "a colour picker gives the colour, or nil when optional and left alone" do
+      interaction =
+        submission_with([
+          label_submission(%{"type" => 28, "id" => 2, "custom_id" => "c", "value" => 5_763_719}),
+          label_submission(%{"type" => 28, "id" => 3, "custom_id" => "none", "value" => nil}),
+          label_submission(%{"type" => 28, "id" => 4, "custom_id" => "black", "value" => 0})
+        ])
+
+      assert get_values(interaction) == %{"c" => 5_763_719, "none" => nil, "black" => 0}
+      assert get_value(interaction, "c") == 0x57F287
+
+      assert %EDA.Interaction.ModalSubmitData{
+               components: [
+                 %EDA.Component.Label{
+                   component: %EDA.Component.ColorPicker{id: 2, custom_id: "c", value: 5_763_719}
+                 }
+                 | _
+               ]
+             } = EDA.Event.from_raw("INTERACTION_CREATE", interaction).data
     end
 
     test "text displays carry no value" do

@@ -86,6 +86,15 @@ defmodule EDA.Interaction.DataTest do
     assert %CommandData{options: [%Option{focused: true, value: "he"}]} = interaction.data
   end
 
+  test "an item chosen in an overflow menu: its custom id and kind" do
+    interaction =
+      event(%{"type" => 3, "data" => %{"custom_id" => "ban", "component_type" => 26, "id" => 5}})
+
+    assert %ComponentData{custom_id: "ban", component_type: :menu_action_item} = interaction.data
+    assert Interaction.custom_id(interaction) == "ban"
+    assert Interaction.component_type(interaction) == :menu_action_item
+  end
+
   test "a select's data: its custom id, kind, values and resolved users" do
     interaction =
       event(%{

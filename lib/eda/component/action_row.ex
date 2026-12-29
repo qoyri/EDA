@@ -1,6 +1,6 @@
 defmodule EDA.Component.ActionRow do
   @moduledoc """
-  A row of up to five buttons, or one select menu.
+  A row of up to five buttons and overflow menus, or one select menu.
   """
 
   use EDA.Event.Access

@@ -7,12 +7,166 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Upgrading from 0.4
+## [0.5.0] - 2026-11-27
 
-Run `mix eda.doctor` first: it lists the lines 0.5's structs break without an error. Then read
-"Upgrading from 0.4 or an earlier beta" under 0.5.0-beta.3, which starts with those.
+0.5.0 is the release the three betas prepared. Everything Discord sends is typed down to the
+leaves, an event whose payload is an entity delivers that entity, the caches hold structs, and
+every endpoint has a typed call: that is beta.3, whose notes below are the reference for the
+whole model. Since then EDA got faster on every event, learned to point at the code its structs
+break silently, closed a hole in how it connects to Discord, and caught up with what Discord
+changed through December 2026.
+
+### Installation
+
+```elixir
+def deps do
+  [
+    {:eda, "~> 0.5.0"}
+  ]
+end
+```
+
+### Upgrading
+
+**From 0.4:** run `mix eda.doctor` first: it lists the lines 0.5's structs break without an
+error. Then read "Upgrading from 0.4 or an earlier beta" under 0.5.0-beta.3, which starts with
+those.
+
+**From a beta:** `mix deps.update eda` is enough, and brings the patched versions of what EDA
+depends on with it. Five things may show:
+
+- **httpoison 2 is no longer accepted**, because the hackney it uses is no longer maintained
+  (see Security). A project that names `{:httpoison, "~> 2.0"}` itself, or has a dependency
+  that does, fails to resolve until that requirement allows 3. Code that calls HTTPoison
+  itself should read its 3.0 notes: redirects no longer return `HTTPoison.MaybeRedirect`,
+  and an async response's `id` is a pid.
+- **The gateway and voice connections now verify Discord's certificate** (see Security). A
+  machine that could already make REST calls needs nothing; one that intercepts TLS with its
+  own certificate authority is refused, where it used to be let through unnoticed.
+- **`EDA.Attachment.all_flags/0` and `flag_list/1` name three more flags**, and
+  `EDA.Embed.Media` has a `description` field: code that matches those lists or that struct
+  exhaustively needs the additions. Likewise, a received component of type 24, 25, 26 or 28
+  is now a struct where it was a raw map, `EDA.Component.Thumbnail` has a `size` field and
+  `EDA.Message` an `actor` field.
+- **`config :eda, capabilities: [:channel_obfuscation]` no longer changes anything**: Discord
+  applies channel obfuscation to every bot since 2026-11-16. The line can go.
+- **A REST call returns `{:error, %HTTPoison.Error{reason: :timeout}}` after 15 seconds
+  without data**, where it used to wait without limit (see Fixed). A timeout a bot put around
+  its own calls to guard against that can go, or `config :eda, rest_timeout:` can match it.
+
+### Security
+
+- **The gateway and voice WebSockets verify the server's certificate.** They did not: the
+  WebSocket client EDA uses checks nothing unless told how, so the connection that carries the
+  bot token in IDENTIFY, and the one that carries a voice session's keys, accepted any
+  certificate — a self-signed one, one for another host, an expired one. Anyone able to sit
+  between a bot and Discord could read the token. Both connections now check the chain against
+  the CA bundle REST already trusts, and the name against the host, wildcards as for HTTPS.
+  Checked against real hosts: Discord's gateway and voice servers connect, and a self-signed
+  certificate, a wrong host, an expired certificate and an unknown authority are each refused.
+  Every earlier version is affected; there is nothing to configure.
+- **Dependencies with a known advisory are no longer installable under EDA.** `mix hex.audit`
+  on beta.3's lockfile reported seven advisories in what a bot runs, two of them critical:
+  five in hackney below 4.9 (EEF-CVE-2026-115693, -115700, -112880, -113440, -97200), one in
+  ssl_verify_fun below 1.1.8 (EEF-CVE-2026-117666, a wildcard certificate matching across a
+  label boundary) and one in idna below 8 (EEF-CVE-2026-117678). Three more were published
+  against hackney below 4.14 in December (EEF-CVE-2026-150083, -147783 and -141131: a
+  response able to exhaust memory or CPU). EDA now requires `httpoison ~> 3.0`,
+  `hackney ~> 4.14` and `ssl_verify_fun ~> 1.1.8`, so updating EDA updates them. httpoison 2
+  is no longer accepted: it can only use the 1.x line of hackney, which is no longer released
+  and has nine advisories without a fix.
+- **Voice encryption checks what it is given, and no longer reuses a nonce.** DAVE runs on
+  davey 0.2.1, which closes defects no advisory lists:
+  - a key installed again for the epoch in effect restarted its nonce sequence, so two frames
+    went out under the same key and nonce;
+  - a welcome was accepted whatever group it was for and whoever was in it. It is now refused
+    unless it is for the call's own group, for the last key package the session offered, and
+    holds only users the voice gateway announced as connected, none of them twice;
+  - a commit claiming to be the session's own was merged even when it was not the one the
+    session had prepared; it is refused, and every commit is checked for its epoch, its sender
+    and its kind before it is applied;
+  - a frame announcing a size larger than itself is rejected;
+  - keys and group secrets are erased from memory once replaced or dropped, and no longer
+    written to trace logs.
+- **After a call went back to encryption, unencrypted audio was accepted for the rest of it.**
+  When a call that had been downgraded to no encryption was upgraded again, EDA left its
+  decryptors accepting unencrypted frames with no end. They now accept them for ten seconds,
+  the time the other members take to switch, then refuse them.
+- **The DAVE library is built on patched crates**: zstd 0.13.6 (RUSTSEC-2026-0391, data from
+  an abandoned stream leaking into the next on a reused context, and the advisories in
+  zstd-safe and zstd-sys), OpenMLS 0.8.3, rand 0.8.8 and 0.9.5, crossbeam-epoch 0.9.21,
+  serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). Three advisories remain in crates EDA
+  cannot move on its own: libcrux-sha3 0.0.8 and libcrux-secrets 0.0.5, pinned by the HPKE
+  library OpenMLS 0.8 uses, in code the DAVE ciphersuite (P-256, AES-128-GCM, SHA-256) does
+  not run; the timing advisory of crypto-bigint 0.5, pinned by the P-256 implementation; and
+  RUSTSEC-2026-0620 in curve25519-dalek 4, which only a build on a nightly compiler has: the
+  published binaries are built on stable.
 
 ### Added
+
+- **Permissions as Discord computes them.** Four endpoints Discord added on 2026-10-30:
+  `EDA.Permission.fetch_in_guild/2` and `fetch_in_channel/3` for a member,
+  `fetch_for_role/2` and `fetch_for_role_in_channel/3` for a role with `@everyone`, each one
+  request returning the bitset, with nothing needed in the cache. The channel calls are masked
+  as Discord applies permissions unless `implicit: false` asks for the permissions before
+  masking, which tells "denied everything" from "cannot see the channel". The raw calls are
+  `EDA.API.Member.permissions/2`, `EDA.API.Role.permissions/2`,
+  `EDA.API.Channel.member_permissions/3` and `role_permissions/3`. Compared on a real guild
+  with what `in_guild/2` and `in_channel/3` compute from the cache: the same permissions, and
+  where the member cannot view the channel, `0` from the cache against a few permissions that
+  do not concern the channel from Discord.
+- **What Discord's content scanning found.** Discord documents the flags it sets on media it
+  scans as explicit, gore or self-harm. `EDA.Message.content_flags/1` and `flagged?/1` read a
+  whole message — attachments, embeds, the media of components, forwarded messages — and
+  `EDA.Attachment`, `EDA.Embed` and `EDA.Component.Media` each have the same two calls.
+  Scanning can finish after the message is sent, so a bot that reposts what users upload
+  should check the message it sent and its `MESSAGE_UPDATE`s. `EDA.Embed.Flags` names every
+  embed flag, and `EDA.Component.Media` keeps the scan's result in `content_scan_flags`.
+- **Embeds for audio links and for a site's own layout.** A link to an audio file gives an
+  embed of type `:audio`, with the file in `audio`; a site that describes its preview with
+  components gives one of type `:components`, whose `components` hold the container it is made
+  of, as the structs of a message's components. `EDA.Embed.Media` gained `description`, the
+  alt text Discord sends for an image, a video or an audio.
+- **Overflow menus, collapsibles and colour pickers**, the components Discord added on
+  2026-12-17:
+  - `EDA.Component.overflow_menu/1` (type 25), a button that opens a menu of up to eight
+    actions built with `menu_item/2` and `link_menu_item/3` (type 26), grouped under headers
+    with `menu_group/2`. It goes in an action row beside buttons, or is the accessory of a
+    section. Choosing an item sends an interaction with the item's `custom_id` and
+    `component_type: :menu_action_item`.
+  - `EDA.Component.collapsible/1` (type 24), one to ten items a user opens and closes, each
+    built with `collapsible_item/3`. It sits at the top level or in a container.
+  - `EDA.Modal.color_picker/2` (type 28), in a `label/3`; `EDA.Modal.get_values/1` gives the
+    colour as an RGB integer, or `nil` when the picker is optional and was left alone.
+
+  Received, they are `EDA.Component.OverflowMenu`, `MenuActionItem`, `Collapsible` and
+  `ColorPicker`, in a message, a modal submission or an embed made of components alike;
+  before this they stayed raw maps. `EDA.Component.disable_all/1` disables menu items and
+  reaches what a collapsible holds. The builders check Discord's limits where the component
+  is written.
+- **A thumbnail's size.** `EDA.Component.thumbnail/2` takes `size:` — `:large_responsive`
+  (Discord's default), `:large`, `:medium_responsive`, `:medium` or `:small` — and a received
+  thumbnail has it in `size`.
+- **Who added a bot.** `EDA.Message` has `actor`, the user who caused a message when that is
+  not its author: on the `:user_join` message of a bot, the user who added it.
+- **AVIF images.** `format: :avif` on `EDA.User.avatar_url/2`, `EDA.Guild.icon_url/2`,
+  `EDA.Emoji.image_url/2` and the other image helpers; like WebP, the AVIF of an animated
+  image stays animated. Checked against Discord's CDN for still images.
+- **`EDA.Voice.media_sink_wants/2`**, voice opcode 15: tells the voice server whose audio to
+  send. By default it sends every user's voice, listened to or not;
+  `EDA.Voice.media_sink_wants(guild_id, %{any: 0})` stops that for a bot that only plays, and
+  a map of SSRCs chooses the users. Sent on a live session, the server took it without
+  closing.
+- **The audit log actions of a reorder**: `:channel_position_update` (16) and
+  `:role_position_update` (33), with the number of positions changed in the entry's
+  `options.count`. `EDA.API.Channel.modify_positions/3`, `EDA.API.Role.modify_positions/3`
+  and `EDA.Role.modify_positions/3` take `reason:`.
+- **Nine error codes** `EDA.Error` did not name, found by comparing its table with Discord's:
+  `:invite_expired` (50270), `:no_mutual_guilds` (50278), `:one_parent_change_at_a_time`
+  (40009), `:invite_target_users_already_processing` (40114),
+  `:invite_target_users_file_not_processed` (40115), `:max_invite_target_users` (30084),
+  `:premium_subscription_required` (20015), `:cannot_send_voice_effect_while_muted` (50167)
+  and `:server_join_limited` (340015).
 
 - **`mix eda.doctor`**, for a bot upgrading to 0.5: it lists the code the structs make wrong
   without an error — `Map.get/2`, `Map.has_key?/2` and the like with a string key that is a
@@ -31,6 +185,29 @@ Run `mix eda.doctor` first: it lists the lines 0.5's structs break without an er
   `[:eda, :gateway, :zstd, :error]`, as zlib's emit `[:eda, :gateway, :zlib, :error]`.
 
 ### Changed
+
+- **A member already in a voice channel keeps `SET_VOICE_CHANNEL_STATUS` without `CONNECT`.**
+  Discord made that exception on 2026-10-29; `EDA.Permission.in_channel/3` returned `0` for
+  such a member, and now returns that one permission when they hold it. `explain/3` shows it
+  as the result of the `:no_connect` gate.
+- **Channel obfuscation is documented as it now is.** It applies to every bot since
+  2026-11-16, and `GET /guilds/{id}/channels` leaves obfuscated channels out: on a guild where
+  the gateway dispatched 95 channels, 44 of them obfuscated, REST returned the other 51. The
+  note that REST still returned them, true when it was written, is gone.
+- **Deleting a message takes no audit log reason that Discord keeps.** It does not record a
+  message a bot deletes; `EDA.Message.delete/2` said `:reason` went to the audit log. The
+  option is still accepted.
+- **A voice key changes when its transition executes, as Discord's own client does.** EDA
+  switched to a new epoch's key the moment it processed the commit or the welcome; it now
+  derives the keys then, reads incoming audio with them at once, and goes on sending with the
+  key the others expect until Discord announces the switch. A bot that joins a call under way
+  has no key before that moment: `EDA.Voice.ready?/1` is false and `EDA.Voice.play/4` returns
+  `{:error, :not_ready}` until `VOICE_DAVE_READY`, which is dispatched then, as before.
+- **`EDA.Voice.Dave.Native` follows davey 0.2.** For code that calls the NIF itself:
+  `process_welcome/3` takes the users known to be in the call, `process_commit/2` returns
+  `:ignored` for a commit that reaches a session in no group where it returned
+  `{:error, :no_group}`, and neither installs a key any more: `prepare_transition/3` and
+  `execute_transition/2` do, and `can_encrypt?/1` says whether there is one.
 
 - **Less work per gateway event.** With a consumer, an event is parsed once and the caches take
   the struct, where they used to parse the payload again: a `GUILD_CREATE` went from 1.24 ms to
@@ -54,6 +231,42 @@ to about 13 µs instead of 19, a presence to 6.9 instead of 12, a role update to
 
 ### Fixed
 
+- **A REST call Discord never answers no longer waits for ever.** No timeout was given to the
+  HTTP client, and on a pooled connection, which is every request of a running bot, it then
+  waits for the answer without any limit: the process that made the call stayed blocked, a
+  command handler or a moderation action with it. Every request now waits at most 15 seconds
+  for data and returns `{:error, %HTTPoison.Error{reason: :timeout}}`; a long answer that
+  keeps arriving is not cut. `config :eda, rest_timeout: 30_000` changes it, in milliseconds,
+  and `:infinity` is the earlier behaviour. Interaction responses are covered too.
+- **A channel that spends a rate limit no longer holds back every other channel.** Discord
+  names the limit of a route with a hash that is the same for every channel, guild and
+  webhook, and counts each of them apart. The limiter kept one count under the hash alone, so
+  once a busy channel had used up its messages, the bot waited before posting anywhere: on a
+  bot serving many guilds, one of them could slow all the others. A count is now kept per
+  hash and per channel, guild or webhook with its token. Checked against Discord: with one
+  channel's limit spent, a read in another channel went through in 0.2 s while the spent
+  channel waited its 5 s.
+- **A request waiting on its rate limit no longer holds back the requests queued behind it.**
+  The queue stopped at its first request that could not go yet, whatever the others were
+  waiting on, so one call on a slow limit (a channel rename can wait ten minutes) delayed every
+  request queued after it. Each queued request is now let through as soon as its own limit
+  allows, in priority order among those that can go. The queue is woken by a single timer
+  instead of one per waiting request, and counts whose window is over are dropped every
+  minute instead of being kept for the life of the bot.
+- **Audio a bot is playing no longer stops when its DAVE session starts over.** A session
+  re-initialises when it loses a commit race or falls out of step with the call, which is
+  routine in a busy channel. Doing so dropped its keys, the next frame could not be encrypted,
+  and playback ended there, logged as a `:dave_encrypt_failed` send failure. The session now
+  keeps its keys until the transition that brings it back, so the bot goes on being heard, and
+  hearing.
+- **A commit that reaches a session waiting to be welcomed is ignored.** EDA reported it to
+  Discord as invalid and offered a new key package, starting a round nobody needed.
+- **A session whose welcome is refused twice is not left out of the call.** EDA answered the
+  first refusal and stayed silent on the next, so a session whose second welcome also failed
+  was never added again. Every refusal is now answered.
+- **A call upgrading from no encryption no longer stops playback.** EDA started encrypting as
+  soon as the upgrade was announced, before it had a key; it sends unencrypted, as the other
+  members still do, until the upgrade executes.
 - **A user seen on the gateway no longer clears the banner a REST fetch cached.** The gateway
   never sends `banner` or `accent_color`, not even for the bot's own user in `READY`; each event
   from a user replaced its cached entry whole, so they went back to `nil` at the user's next
@@ -82,6 +295,8 @@ to about 13 µs instead of 19, a presence to 6.9 instead of 12, a role update to
   struct again and lost what it held in nested structs: a message's author, a member's user,
   a channel's voice and forum settings. Helpers that read the struct cache, such as
   `EDA.Channel.children/1`, went through that path.
+- **`EDA.Member.timed_out?/1` no longer says timeouts are missing from permissions.**
+  `EDA.Permission.in_channel/3` has applied them since 0.4.0; the warning dated from before.
 
 ## [0.5.0-beta.3] - 2026-09-23
 
@@ -1093,18 +1308,18 @@ end
   Flags reference rather than transcribed, so the twelve guild-level permissions and the text/voice/
   stage split come from the source. `inapplicable/2` lists the permissions in a bitset that have no
   effect in a given channel — Discord accepts `KICK_MEMBERS` in a channel overwrite and silently
-  ignores it. JDA classifies permissions but offers no such check; Nostrum does neither
+  ignores it
 - **`EDA.Permission.explain/3`** — returns *how* a member's channel permissions were derived, not
   just the result: `:base` role permissions, the ordered `:steps` (each overwrite tier with the
   `:allow`/`:deny` it applied and the running result), which `:gates` fired, and `:denied_by` naming
-  the gate that reduced the result to zero. Neither JDA nor Nostrum exposes the derivation
-- **`EDA.Member.timed_out?/1`** and **`time_out_end/1`** — mirroring JDA's `isTimedOut()` /
-  `getTimeOutEnd()`. Discord leaves `communication_disabled_until` populated after expiry, so
+  the gate that reduced the result to zero. "Why can't my bot post here" is otherwise answered
+  by guesswork against an opaque integer
+- **`EDA.Member.timed_out?/1`** and **`time_out_end/1`**. Discord leaves `communication_disabled_until` populated after expiry, so
   `time_out_end/1` may return a past date while `timed_out?/1` answers `false`. Both accept a struct
   or a raw member map
 
 - **`EDA.API.Role.member_counts/1`** — `GET /guilds/{id}/roles/member-counts`, returning a map of
-  role ID to member count, mirroring discord.js's `guild.roles.fetchMemberCounts()`. The `@everyone`
+  role ID to member count. The `@everyone`
   role is absent from the result (every member carries it), and the counts overlap — a member with
   three roles is counted in all three, so they sum to more than the guild's `member_count`.
   Unlike counting from `EDA.Cache.members/1`, it needs neither the privileged `:guild_members` intent
@@ -1112,17 +1327,16 @@ end
   entirely
 
 - **`EDA.Role.colors`** / **`EDA.Role.Colors`** — role colours, superseding the deprecated single
-  `color` field. Three styles, matching JDA's `isDefault`/`isGradient`/`isHolographic` and
-  discord.js's `RoleColors`: `style/1` returns `:default`, `:solid`, `:gradient` or `:holographic`,
+  `color` field. Four styles: `style/1` returns `:default`, `:solid`, `:gradient` or `:holographic`,
   with `default?/1`, `solid?/1`, `gradient?/1` and `holographic?/1`. **`gradient?/1` is false for
   holographic roles** — Discord treats them as distinct styles. `EDA.Role.primary_color/1` prefers
   `colors.primary_color` and falls back to `color`
-- **`primary_color: 0` means *no colour*, not black** — it is `:default`, as in JDA's `isDefault()`.
+- **`primary_color: 0` means *no colour*, not black** — it is `:default`.
   Measured across 201 roles on 8 real guilds, 78 were in that state (39%), only 8 of them
   `@everyone`, so treating them as solid would mis-colour most of a guild's roles
 - **Writing colours** — `EDA.API.Role.set_colors/4` and `EDA.Role.set_colors/4`, with the
   `EDA.Role.Colors.solid/1`, `gradient/2` and `holographic/0` constructors. Only the `colors` object
-  is sent, never the deprecated `color`, matching discord.js. `EDA.Role.Colors` implements
+  is sent, never the deprecated `color`. `EDA.Role.Colors` implements
   `Jason.Encoder` and `to_map/1` omits nil keys so a solid colour does not accidentally clear a
   gradient
 - **Holographic is a constrained style**: sending `tertiary_color` makes Discord enforce
@@ -1167,8 +1381,7 @@ end
 - **`EDA.Permission.in_channel/3` now accounts for member timeouts.** Discord removes every
   permission except `VIEW_CHANNEL` and `READ_MESSAGE_HISTORY` from a timed-out member; EDA was
   reporting them as able to send messages, so a bot gating an action on `has_permission?/4` would
-  wrongly allow a silenced member. Neither Nostrum nor JDA applies this — JDA documents the rule but
-  leaves enforcement to the caller. The gate restricts and never grants, and guild owners and
+  wrongly allow a silenced member. The gate restricts and never grants, and guild owners and
   administrators are exempt, since Discord refuses to time them out at all
 - **`EDA.Permission.in_channel/3` returns `{:error, :channel_obfuscated}`** for a channel Discord has
   redacted. The synthetic `@everyone` `VIEW_CHANNEL` deny is indistinguishable from a real overwrite,
@@ -1235,7 +1448,7 @@ end
 
 ### Added
 
-- **EDA.Collector** — Discord.js-style `await` patterns for messages, reactions, components with filters, timeouts, and max count ([#4](https://github.com/qoyri/EDA/pull/4))
+- **EDA.Collector** — `await` patterns for messages, reactions, components with filters, timeouts, and max count ([#4](https://github.com/qoyri/EDA/pull/4))
 - **EDA.AutoDelete** — Timer-based auto-deletion using BEAM timer wheel. `delete_after:` option on `Message.create`, `Interaction.respond`, `Interaction.followup`
 - **EDA.Color** — 30 named colors with individual functions, crypto-random generation (`Color.random()`), hex parsing, `:random` support in `Embed.color/2`
 - **EDA.Mention** — User, channel, role, emoji, and timestamp formatting helpers

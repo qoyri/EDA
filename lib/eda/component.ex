@@ -35,9 +35,11 @@ defmodule EDA.Component do
 
   The components of a received message are structs, one per kind: `EDA.Component.ActionRow`,
   `Button`, `SelectMenu` (with its `SelectOption`s), `Section`, `TextDisplay`, `Thumbnail`,
-  `MediaGallery`, `File`, `Separator` and `Container`, their images an `EDA.Component.Media`.
-  A submitted modal adds `Label`, `TextInput`, `FileUpload`, `RadioGroup`, `CheckboxGroup` and
-  `Checkbox`, each with the `value` or `values` the user gave.
+  `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible` (with its items) and
+  `OverflowMenu` (with its groups of `MenuActionItem`s), their images an
+  `EDA.Component.Media`. A submitted modal adds `Label`, `TextInput`, `FileUpload`,
+  `RadioGroup`, `CheckboxGroup`, `Checkbox` and `ColorPicker`, each with the `value` or
+  `values` the user gave.
   Each has its `type` as an atom, Discord's name lowercased (`:action_row`, `:string_select`…),
   and the `id` Discord numbers it with. A kind EDA does not know yet stays the raw map.
 
@@ -70,7 +72,11 @@ defmodule EDA.Component do
     19 => :file_upload,
     21 => :radio_group,
     22 => :checkbox_group,
-    23 => :checkbox
+    23 => :checkbox,
+    24 => :collapsible,
+    25 => :overflow_menu,
+    26 => :menu_action_item,
+    28 => :color_picker
   }
 
   @structs %{
@@ -93,7 +99,11 @@ defmodule EDA.Component do
     19 => EDA.Component.FileUpload,
     21 => EDA.Component.RadioGroup,
     22 => EDA.Component.CheckboxGroup,
-    23 => EDA.Component.Checkbox
+    23 => EDA.Component.Checkbox,
+    24 => EDA.Component.Collapsible,
+    25 => EDA.Component.OverflowMenu,
+    26 => EDA.Component.MenuActionItem,
+    28 => EDA.Component.ColorPicker
   }
 
   @typedoc "A component's kind, Discord's name lowercased; a kind added later stays its integer."
@@ -118,9 +128,20 @@ defmodule EDA.Component do
           | :radio_group
           | :checkbox_group
           | :checkbox
+          | :collapsible
+          | :overflow_menu
+          | :menu_action_item
+          | :color_picker
           | integer()
 
   @type button_style :: :primary | :secondary | :success | :danger | :link | :premium
+
+  @type menu_item_style :: :default | :danger | :link
+
+  @typedoc """
+  How large a thumbnail is shown. The responsive sizes shrink when the message has less room.
+  """
+  @type thumbnail_size :: :large_responsive | :large | :medium_responsive | :medium | :small
 
   @typedoc "A received component, or the raw map of a kind EDA does not know yet."
   @type t ::
@@ -140,6 +161,10 @@ defmodule EDA.Component do
           | EDA.Component.RadioGroup.t()
           | EDA.Component.CheckboxGroup.t()
           | EDA.Component.Checkbox.t()
+          | EDA.Component.Collapsible.t()
+          | EDA.Component.OverflowMenu.t()
+          | EDA.Component.MenuActionItem.t()
+          | EDA.Component.ColorPicker.t()
           | map()
 
   # ── Button Styles ──────────────────────────────────────────────────
@@ -162,6 +187,17 @@ defmodule EDA.Component do
 
   @separator_spacing_names Map.new(@separator_spacing, fn {k, v} -> {v, k} end)
   @button_style_names Map.new(@button_styles, fn {k, v} -> {v, k} end)
+
+  # A menu action item has styles of its own: its `:danger` is 2, a button's is 4.
+  @menu_item_styles %{1 => :default, 2 => :danger, 3 => :link}
+
+  @thumbnail_sizes %{
+    0 => :large_responsive,
+    1 => :large,
+    2 => :medium_responsive,
+    3 => :medium,
+    4 => :small
+  }
 
   # ── Reading ────────────────────────────────────────────────────────
 
@@ -209,6 +245,12 @@ defmodule EDA.Component do
   @doc false
   def spacing(spacing), do: EDA.Enum.name(@separator_spacing_names, spacing)
 
+  @doc false
+  def menu_item_style(style), do: EDA.Enum.name(@menu_item_styles, style)
+
+  @doc false
+  def thumbnail_size(size), do: EDA.Enum.name(@thumbnail_sizes, size)
+
   @doc """
   A component struct as the map Discord takes, down to its children; maps pass through.
 
@@ -239,8 +281,14 @@ defmodule EDA.Component do
   defp encode_field(%EDA.Component.TextInput{}, :style, style) when is_atom(style),
     do: EDA.Enum.value!(@text_input_styles, style, "text input style")
 
+  defp encode_field(%EDA.Component.MenuActionItem{}, :style, style) when is_atom(style),
+    do: EDA.Enum.value!(@menu_item_styles, style, "menu item style")
+
   defp encode_field(_component, :style, style) when is_atom(style),
     do: EDA.Enum.value!(@button_style_names, style, "button style")
+
+  defp encode_field(%EDA.Component.Thumbnail{}, :size, size) when is_atom(size),
+    do: EDA.Enum.value!(@thumbnail_sizes, size, "thumbnail size")
 
   defp encode_field(_component, key, value), do: encode_field(key, value)
 
@@ -264,8 +312,9 @@ defmodule EDA.Component do
   defp encode_field(key, %EDA.Component.Media{url: url}) when key in [:media, :file],
     do: %{url: url}
 
-  defp encode_field(key, list) when key in [:components, :items, :options] and is_list(list),
-    do: Enum.map(list, &to_raw/1)
+  defp encode_field(key, list)
+       when key in [:components, :items, :options, :groups] and is_list(list),
+       do: Enum.map(list, &to_raw/1)
 
   defp encode_field(key, %_{} = child) when key in [:accessory, :component], do: to_raw(child)
   defp encode_field(_key, value), do: value
@@ -314,13 +363,14 @@ defmodule EDA.Component do
   @doc """
   Creates an action row component (type 1).
 
-  Holds up to 5 buttons, or exactly 1 select menu.
+  Holds up to 5 buttons and overflow menus together, or exactly 1 select menu.
 
   ## Example
 
       action_row([
         button("Yes", custom_id: "confirm", style: :success),
-        button("No", custom_id: "cancel", style: :danger)
+        button("No", custom_id: "cancel", style: :danger),
+        overflow_menu([menu_item("Report", custom_id: "report", style: :danger)])
       ])
   """
   @spec action_row(list()) :: EDA.Component.ActionRow.t()
@@ -330,17 +380,19 @@ defmodule EDA.Component do
     end
 
     has_select = Enum.any?(components, &(kind(&1) in @select_kinds))
-    has_button = Enum.any?(components, &(kind(&1) == :button))
+    has_button = Enum.any?(components, &(kind(&1) in [:button, :overflow_menu]))
 
     cond do
       has_select and has_button ->
-        raise ArgumentError, "action_row cannot mix select menus and buttons"
+        raise ArgumentError,
+              "action_row cannot mix select menus with buttons or overflow menus"
 
       has_select and length(components) > 1 ->
         raise ArgumentError, "action_row can only contain one select menu"
 
       has_button and length(components) > 5 ->
-        raise ArgumentError, "action_row cannot have more than 5 buttons"
+        raise ArgumentError,
+              "action_row cannot have more than 5 buttons and overflow menus together"
 
       true ->
         :ok
@@ -352,7 +404,8 @@ defmodule EDA.Component do
   @doc """
   Creates a section component (type 9).
 
-  A section contains 1–3 text displays and an optional accessory (thumbnail or button).
+  A section contains 1–3 text displays and an accessory: a thumbnail, a button or an
+  overflow menu.
 
   ## Examples
 
@@ -383,19 +436,87 @@ defmodule EDA.Component do
     case opts[:accessory] do
       nil ->
         raise ArgumentError,
-              "section requires an :accessory (thumbnail or button). " <>
+              "section requires an :accessory (thumbnail, button or overflow menu). " <>
                 "Example: section([text], accessory: thumbnail(\"url\"))"
 
       accessory when is_map(accessory) ->
-        if kind(accessory) not in [:thumbnail, :button] do
-          raise ArgumentError, "section accessory must be a thumbnail or button"
+        if kind(accessory) not in [:thumbnail, :button, :overflow_menu] do
+          raise ArgumentError,
+                "section accessory must be a thumbnail, a button or an overflow menu"
         end
 
         %EDA.Component.Section{components: texts, accessory: accessory}
 
       _ ->
-        raise ArgumentError, "section accessory must be a thumbnail or button"
+        raise ArgumentError,
+              "section accessory must be a thumbnail, a button or an overflow menu"
     end
+  end
+
+  @collapsible_children [:action_row, :section, :text_display, :media_gallery, :file, :separator]
+
+  @doc """
+  Creates a collapsible component (type 24): one to ten items a user opens and closes.
+
+  Each item is built with `collapsible_item/3`. A collapsible sits at the top level of a
+  message or in a `container/1`, and needs `v2: true` like the other layout components.
+  Opening or closing an item sends the bot nothing.
+
+  ## Example
+
+      collapsible([
+        collapsible_item("Rules", [text_display("Be kind.")], expanded: true),
+        collapsible_item("Schedule", [text_display("Every Friday")], description: "Weekly events")
+      ])
+  """
+  @spec collapsible([EDA.Component.Collapsible.Item.t()]) :: EDA.Component.Collapsible.t()
+  def collapsible(items) when is_list(items) do
+    if items == [] or length(items) > 10 do
+      raise ArgumentError, "collapsible requires 1–10 items"
+    end
+
+    %EDA.Component.Collapsible{items: items}
+  end
+
+  @doc """
+  Creates an item for `collapsible/1`: a label, and the components shown while it is open.
+
+  The label is plain text of at most 100 characters, shown on one line. The components are
+  action rows, sections, text displays, media galleries, files and separators; a collapsible
+  cannot hold another.
+
+  ## Options
+
+    * `:description` - Shown under the label, on two lines at most (max 100 chars)
+    * `:expanded` - If `true`, the item starts open
+
+  ## Example
+
+      collapsible_item("Changelog", [text_display("- Fixed the thing")], expanded: true)
+  """
+  @spec collapsible_item(String.t(), [t()], keyword()) :: EDA.Component.Collapsible.Item.t()
+  def collapsible_item(label, components, opts \\ [])
+      when is_binary(label) and is_list(components) do
+    validate_length!(label, 1..100, "collapsible_item label")
+
+    if components == [] do
+      raise ArgumentError, "collapsible_item requires at least one component"
+    end
+
+    Enum.each(components, fn component ->
+      if kind(component) not in @collapsible_children do
+        raise ArgumentError,
+              "a collapsible item holds action rows, sections, text displays, media " <>
+                "galleries, files and separators, got: #{inspect(kind(component))}"
+      end
+    end)
+
+    %EDA.Component.Collapsible.Item{
+      label: label,
+      description: optional_text!(opts[:description], 1..100, "collapsible_item description"),
+      expanded: opts[:expanded] == true,
+      components: components
+    }
   end
 
   @doc """
@@ -457,11 +578,14 @@ defmodule EDA.Component do
 
     * `:description` - Alt text / description
     * `:spoiler` - If `true`, image is hidden behind a spoiler
+    * `:size` - `:large_responsive` (Discord's default), `:large`, `:medium_responsive`,
+      `:medium` or `:small`. A responsive size shrinks when the message has less room
 
   ## Example
 
       thumbnail("https://example.com/img.png")
       thumbnail("https://example.com/img.png", description: "A nice image", spoiler: true)
+      thumbnail("https://example.com/avatar.png", size: :small)
   """
   @spec thumbnail(String.t(), keyword()) :: EDA.Component.Thumbnail.t()
   def thumbnail(url, opts \\ []) when is_binary(url) do
@@ -469,10 +593,16 @@ defmodule EDA.Component do
       raise ArgumentError, "thumbnail url cannot be empty"
     end
 
+    size = opts[:size]
+
+    # Checked now, so an unknown size fails where it is written rather than when sent.
+    if is_atom(size), do: EDA.Enum.value!(@thumbnail_sizes, size, "thumbnail size")
+
     %EDA.Component.Thumbnail{
       media: %EDA.Component.Media{url: url},
       description: opts[:description],
-      spoiler: opts[:spoiler]
+      spoiler: opts[:spoiler],
+      size: size
     }
   end
 
@@ -596,6 +726,128 @@ defmodule EDA.Component do
   @spec link_button(String.t(), String.t(), keyword()) :: EDA.Component.Button.t()
   def link_button(label, url, opts \\ []) do
     button(label, Keyword.merge(opts, style: :link, url: url))
+  end
+
+  @doc """
+  Creates an overflow menu component (type 25): a button that opens a menu of actions.
+
+  Takes the items built with `menu_item/2`, or groups of them built with `menu_group/2` to put
+  a header above each: up to 8 groups, and 8 items in all. It goes in an `action_row/1`, beside
+  buttons, or is the `:accessory` of a `section/2`, and needs `v2: true`.
+
+  Choosing an item sends an interaction whose `custom_id` is the item's, as a button does.
+
+  ## Example
+
+      overflow_menu([
+        menu_item("Edit", custom_id: "edit"),
+        menu_item("Delete", custom_id: "delete", style: :danger),
+        link_menu_item("Docs", "https://example.com/docs")
+      ])
+
+      overflow_menu([
+        menu_group([menu_item("Mute", custom_id: "mute")], label: "Moderation"),
+        menu_group([menu_item("Profile", custom_id: "profile")])
+      ])
+  """
+  @spec overflow_menu([
+          EDA.Component.MenuActionItem.t() | EDA.Component.OverflowMenu.Group.t() | map()
+        ]) :: EDA.Component.OverflowMenu.t()
+  def overflow_menu(entries) when is_list(entries) do
+    groups =
+      cond do
+        entries == [] -> raise ArgumentError, "overflow_menu requires at least one item"
+        Enum.all?(entries, &menu_group?/1) -> entries
+        Enum.any?(entries, &menu_group?/1) -> raise_mixed_menu()
+        true -> [menu_group(entries)]
+      end
+
+    if length(groups) > 8 do
+      raise ArgumentError, "overflow_menu cannot have more than 8 groups"
+    end
+
+    items = Enum.sum(Enum.map(groups, &length(group_items(&1))))
+
+    if items > 8 do
+      raise ArgumentError, "overflow_menu cannot have more than 8 items across its groups"
+    end
+
+    %EDA.Component.OverflowMenu{groups: groups}
+  end
+
+  @doc """
+  Creates a group for `overflow_menu/1`: one to eight items, under an optional header.
+
+  ## Options
+
+    * `:label` - Header shown above the group (max 80 chars)
+
+  ## Example
+
+      menu_group([menu_item("Mute", custom_id: "mute")], label: "Moderation")
+  """
+  @spec menu_group([EDA.Component.MenuActionItem.t() | map()], keyword()) ::
+          EDA.Component.OverflowMenu.Group.t()
+  def menu_group(items, opts \\ []) when is_list(items) do
+    if items == [] or length(items) > 8 do
+      raise ArgumentError, "menu_group requires 1–8 items"
+    end
+
+    unless Enum.all?(items, &(kind(&1) == :menu_action_item)) do
+      raise ArgumentError, "menu_group items must all be built with menu_item/2"
+    end
+
+    %EDA.Component.OverflowMenu.Group{
+      label: optional_text!(opts[:label], 1..80, "menu_group label"),
+      components: items
+    }
+  end
+
+  @doc """
+  Creates an item for `overflow_menu/1` or `menu_group/2` (type 26).
+
+  ## Options
+
+    * `:style` - `:default` (the default), `:danger` or `:link`
+    * `:custom_id` - Sent back when the item is chosen; needed unless the style is `:link`
+      (max 100 chars)
+    * `:url` - Where a `:link` item leads (max 512 chars). Choosing it sends the bot nothing
+    * `:description` - Shown under the label (max 100 chars)
+    * `:emoji` - An `EDA.Emoji`, a Unicode emoji `"👍"`, or a map `%{id: "12345", name: "custom"}`
+    * `:disabled` - If `true`, the item is greyed out
+
+  ## Example
+
+      menu_item("Delete", custom_id: "delete", style: :danger, description: "Cannot be undone")
+  """
+  @spec menu_item(String.t(), keyword()) :: EDA.Component.MenuActionItem.t()
+  def menu_item(label, opts \\ []) when is_binary(label) do
+    validate_length!(label, 1..80, "menu_item label")
+    style = opts[:style] || :default
+
+    # Checked now, so an unknown style fails where it is written rather than when sent.
+    EDA.Enum.value!(@menu_item_styles, style, "menu item style")
+
+    %EDA.Component.MenuActionItem{
+      style: style,
+      label: label,
+      description: optional_text!(opts[:description], 1..100, "menu_item description"),
+      emoji: emoji(opts[:emoji]),
+      disabled: opts[:disabled]
+    }
+    |> put_menu_item_identifier(style, opts)
+  end
+
+  @doc """
+  Convenience for creating a link-style menu item.
+
+  ## Example
+
+      link_menu_item("Documentation", "https://example.com/docs")
+  """
+  @spec link_menu_item(String.t(), String.t(), keyword()) :: EDA.Component.MenuActionItem.t()
+  def link_menu_item(label, url, opts \\ []) do
+    menu_item(label, Keyword.merge(opts, style: :link, url: url))
   end
 
   @doc """
@@ -838,6 +1090,57 @@ defmodule EDA.Component do
     %{button | custom_id: custom_id}
   end
 
+  defp put_menu_item_identifier(item, style, opts) when style in [:link, 3] do
+    url = opts[:url] || raise ArgumentError, "link menu item requires :url"
+
+    if opts[:custom_id] do
+      raise ArgumentError, "a link menu item takes a :url and no :custom_id"
+    end
+
+    validate_length!(url, 1..512, "menu_item url")
+    %{item | url: url}
+  end
+
+  defp put_menu_item_identifier(item, _style, opts) do
+    custom_id = opts[:custom_id] || raise ArgumentError, "non-link menu item requires :custom_id"
+
+    if opts[:url] do
+      raise ArgumentError, "only a :link menu item takes a :url"
+    end
+
+    validate_length!(custom_id, 1..100, "menu_item custom_id")
+    %{item | custom_id: custom_id}
+  end
+
+  defp menu_group?(%EDA.Component.OverflowMenu.Group{}), do: true
+  defp menu_group?(%{components: _} = map) when not is_map_key(map, :type), do: true
+  defp menu_group?(%{"components" => _} = map) when not is_map_key(map, "type"), do: true
+  defp menu_group?(_), do: false
+
+  defp group_items(%{components: items}) when is_list(items), do: items
+  defp group_items(%{"components" => items}) when is_list(items), do: items
+  defp group_items(_), do: []
+
+  defp raise_mixed_menu do
+    raise ArgumentError,
+          "overflow_menu takes items or groups, not both; put the loose items in a menu_group/2"
+  end
+
+  defp validate_length!(text, min..max//_, what) do
+    length = String.length(text)
+
+    if length < min or length > max do
+      raise ArgumentError, "#{what} must be #{min}–#{max} characters, got #{length}"
+    end
+  end
+
+  defp optional_text!(nil, _range, _what), do: nil
+
+  defp optional_text!(text, range, what) when is_binary(text) do
+    validate_length!(text, range, what)
+    text
+  end
+
   # The kind of a component, struct or map, built or received.
   @doc false
   def kind(%{type: type}) when is_atom(type), do: type
@@ -865,12 +1168,13 @@ defmodule EDA.Component do
   # ── Bulk Operations ─────────────────────────────────────────────────
 
   # Interactive component types: button (2), string_select (3),
-  # user_select (5), role_select (6), mentionable_select (7), channel_select (8)
-  @interactive_types [2, 3, 5, 6, 7, 8]
+  # user_select (5), role_select (6), mentionable_select (7), channel_select (8),
+  # menu_action_item (26)
+  @interactive_types [2, 3, 5, 6, 7, 8, 26]
 
   @doc """
-  Recursively disables all interactive components (buttons, select menus)
-  in a component tree.
+  Recursively disables all interactive components (buttons, select menus, the items of
+  overflow menus) in a component tree.
 
   Useful after a user interacts with a message — disable all buttons/selects
   to prevent further clicks, then update the message.
@@ -895,6 +1199,13 @@ defmodule EDA.Component do
 
   defp disable_component(%EDA.Component.Button{} = c), do: %{c | disabled: true}
   defp disable_component(%EDA.Component.SelectMenu{} = c), do: %{c | disabled: true}
+  defp disable_component(%EDA.Component.MenuActionItem{} = c), do: %{c | disabled: true}
+
+  defp disable_component(%EDA.Component.OverflowMenu{groups: groups} = c),
+    do: %{c | groups: Enum.map(groups || [], &disable_component/1)}
+
+  defp disable_component(%EDA.Component.Collapsible{items: items} = c),
+    do: %{c | items: Enum.map(items || [], &disable_component/1)}
 
   defp disable_component(%EDA.Component.Section{accessory: accessory} = c),
     do: %{c | accessory: disable_component(accessory)}
@@ -906,6 +1217,19 @@ defmodule EDA.Component do
   defp disable_component(%{type: t} = c) when t in @interactive_types do
     Map.put(c, :disabled, true)
   end
+
+  defp disable_component(%{"groups" => groups} = c) when is_list(groups),
+    do: Map.put(c, "groups", Enum.map(groups, &disable_component/1))
+
+  defp disable_component(%{groups: groups} = c) when is_list(groups),
+    do: Map.put(c, :groups, Enum.map(groups, &disable_component/1))
+
+  defp disable_component(%{"type" => 24, "items" => items} = c) when is_list(items),
+    do: Map.put(c, "items", Enum.map(items, &disable_component/1))
+
+  defp disable_component(%{type: type, items: items} = c)
+       when type in [24, :collapsible] and is_list(items),
+       do: Map.put(c, :items, Enum.map(items, &disable_component/1))
 
   defp disable_component(%{"accessory" => accessory} = c) when is_map(accessory),
     do: Map.put(c, "accessory", disable_component(accessory))

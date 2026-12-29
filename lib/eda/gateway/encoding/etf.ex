@@ -39,8 +39,10 @@ defmodule EDA.Gateway.Encoding.ETF do
   # literal instead of allocating a new binary for every key of every event. Any other key still
   # goes through Atom.to_string/1, so the list only decides speed, never the result.
   @known_keys ~w(
-    accent_color accessory account action action_type actions activities activity added_members
+    accent_color accessory account action action_type actions activities activity actor
+    added_members
     afk_channel_id afk_timeout alert_system_message_id allow allow_list allow_multiselect animated
+    audio content_scan_metadata
     animation_id animation_type answer_id answers app_permissions application application_commands
     application_id applied_tags approximate_guild_count approximate_member_count
     approximate_presence_count approximate_user_authorization_count approximate_user_install_count
@@ -64,9 +66,9 @@ defmodule EDA.Gateway.Encoding.ETF do
     emoji_id emoji_name emojis enable_emoticons enabled end ended_timestamp endpoint ends_at
     entitlement_ids entitlements entity_id entity_metadata entity_type ephemeral event_type
     event_webhooks_status event_webhooks_types event_webhooks_url exempt_channels exempt_roles
-    expire_behavior expire_grace_period expires_at expiry explicit_content_filter
+    expanded expire_behavior expire_grace_period expires_at expiry explicit_content_filter
     fail_if_not_exists features fields file file_types filename flags flags_new focused font_id
-    footer format_type frequency global_name gradient_angle guild guild_count guild_id
+    footer format_type frequency global_name gradient_angle groups guild guild_count guild_id
     guild_locale guild_scheduled_event guild_scheduled_event_id guild_scheduled_events guilds
     handler heartbeat_interval height hoist icon icon_hash icon_url id identity_enabled
     identity_guild_id ids image incidents_data inline install_params instance integration_id
