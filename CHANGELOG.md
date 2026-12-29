@@ -238,6 +238,21 @@ to about 13 µs instead of 19, a presence to 6.9 instead of 12, a role update to
   for data and returns `{:error, %HTTPoison.Error{reason: :timeout}}`; a long answer that
   keeps arriving is not cut. `config :eda, rest_timeout: 30_000` changes it, in milliseconds,
   and `:infinity` is the earlier behaviour. Interaction responses are covered too.
+- **A channel that spends a rate limit no longer holds back every other channel.** Discord
+  names the limit of a route with a hash that is the same for every channel, guild and
+  webhook, and counts each of them apart. The limiter kept one count under the hash alone, so
+  once a busy channel had used up its messages, the bot waited before posting anywhere: on a
+  bot serving many guilds, one of them could slow all the others. A count is now kept per
+  hash and per channel, guild or webhook with its token. Checked against Discord: with one
+  channel's limit spent, a read in another channel went through in 0.2 s while the spent
+  channel waited its 5 s.
+- **A request waiting on its rate limit no longer holds back the requests queued behind it.**
+  The queue stopped at its first request that could not go yet, whatever the others were
+  waiting on, so one call on a slow limit (a channel rename can wait ten minutes) delayed every
+  request queued after it. Each queued request is now let through as soon as its own limit
+  allows, in priority order among those that can go. The queue is woken by a single timer
+  instead of one per waiting request, and counts whose window is over are dropped every
+  minute instead of being kept for the life of the bot.
 - **Audio a bot is playing no longer stops when its DAVE session starts over.** A session
   re-initialises when it loses a commit race or falls out of step with the call, which is
   routine in a busy channel. Doing so dropped its keys, the next frame could not be encrypted,

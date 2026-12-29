@@ -3,6 +3,50 @@ defmodule EDA.HTTP.BucketTest do
 
   alias EDA.HTTP.Bucket
 
+  doctest EDA.HTTP.Bucket
+
+  describe "split/1" do
+    test "a channel, a guild: the id is the major parameter, the rest is the route" do
+      a = Bucket.key(:post, "/channels/123456789012345678/messages")
+      b = Bucket.key(:post, "/channels/223456789012345678/messages")
+
+      assert Bucket.split(a) == {"/channels/:major/messages", "123456789012345678"}
+      assert Bucket.split(b) == {"/channels/:major/messages", "223456789012345678"}
+
+      assert Bucket.split(Bucket.key(:get, "/guilds/123456789012345678/bans/323456789012345678")) ==
+               {"/guilds/:major/bans/:id", "123456789012345678"}
+
+      assert Bucket.split(Bucket.key(:get, "/guilds/123456789012345678")) ==
+               {"/guilds/:major", "123456789012345678"}
+    end
+
+    test "a webhook's token is part of its major parameter" do
+      key = Bucket.key(:post, "/webhooks/123456789012345678/aTok3n")
+      assert Bucket.split(key) == {"/webhooks/:major/:token", "123456789012345678/aTok3n"}
+
+      edit = Bucket.key(:patch, "/webhooks/123456789012345678/aTok3n/messages/@original")
+
+      assert Bucket.split(edit) ==
+               {"/webhooks/:major/:token/messages/@original", "123456789012345678/aTok3n"}
+
+      assert Bucket.split(Bucket.key(:get, "/webhooks/123456789012345678")) ==
+               {"/webhooks/:major", "123456789012345678"}
+    end
+
+    test "deleting a message stays a route of its own" do
+      key = Bucket.key(:delete, "/channels/123456789012345678/messages/323456789012345678")
+
+      assert Bucket.split(key) ==
+               {"DELETE:/channels/:major/messages/:id", "123456789012345678"}
+    end
+
+    test "a route without a major parameter is whole" do
+      assert Bucket.split(Bucket.key(:get, "/users/@me/guilds")) == {"/users/@me/guilds", ""}
+      assert Bucket.split(Bucket.key(:get, "/gateway/bot")) == {"/gateway/bot", ""}
+      assert Bucket.split(Bucket.key(:post, "/guilds")) == {"/guilds", ""}
+    end
+  end
+
   describe "key/2" do
     test "guild routes preserve guild_id" do
       assert Bucket.key(:get, "/guilds/123456789012345678/bans") ==
