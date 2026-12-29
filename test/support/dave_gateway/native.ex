@@ -5,6 +5,10 @@ defmodule EDA.Test.DaveGateway.Native do
   # the test environment only.
   use Rustler, otp_app: :eda, crate: "eda_dave_test_gateway"
 
+  # Called while this module compiles, so that it is compiled again, and the crate built with
+  # it, whenever EDA.Test.DaveGateway.Build is: that is, whenever the library is missing.
+  EDA.Test.DaveGateway.Build.library()
+
   @spec new(non_neg_integer()) :: {:ok, reference()} | {:error, String.t()}
   def new(_channel_id), do: :erlang.nif_error(:nif_not_loaded)
 
